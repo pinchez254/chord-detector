@@ -1,6 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { Chord, Note } from "tonal";
-import { EventsOn, Quit, WindowGetPosition, WindowSetPosition } from "../wailsjs/runtime/runtime";
+import {
+  EventsOn,
+  Quit,
+  WindowGetPosition,
+  WindowSetPosition,
+} from "../wailsjs/runtime/runtime";
 import { GetMidiPorts, SelectPort } from "../wailsjs/go/main/App";
 
 // Two octaves: C3 (MIDI 48) through B4 (MIDI 71)
@@ -31,8 +36,8 @@ function PianoKey({ midi, pressed }: { midi: number; pressed: boolean }) {
         boxShadow: pressed
           ? "0 0 10px #4af"
           : black
-          ? "none"
-          : "inset 0 -3px 5px rgba(0,0,0,0.1)",
+            ? "none"
+            : "inset 0 -3px 5px rgba(0,0,0,0.1)",
         transition: "background-color 0.05s, box-shadow 0.05s",
         marginLeft: black ? -11 : 0,
         marginRight: black ? -11 : 0,
@@ -56,25 +61,29 @@ function Piano({ activeNotes }: { activeNotes: number[] }) {
         >
           <PianoKey midi={midi} pressed={pressed.has(midi)} />
           {hasBlackRight && (
-            <div style={{ position: "absolute", left: 34 - 11, top: 0, zIndex: 2 }}>
+            <div
+              style={{ position: "absolute", left: 34 - 11, top: 0, zIndex: 2 }}
+            >
               <PianoKey midi={nextMidi} pressed={pressed.has(nextMidi)} />
             </div>
           )}
-        </div>
+        </div>,
       );
     }
   }
 
   return (
     <div
-      style={{
-        display: "flex",
-        justifyContent: "center",
-        padding: "0 16px",
-        marginTop: 16,
-        overflowX: "auto",
-        "--wails-draggable": "no-drag",
-      } as React.CSSProperties}
+      style={
+        {
+          display: "flex",
+          justifyContent: "center",
+          padding: "0 16px",
+          marginTop: 16,
+          overflowX: "auto",
+          "--wails-draggable": "no-drag",
+        } as React.CSSProperties
+      }
     >
       <div style={{ display: "flex", position: "relative" }}>{keys}</div>
     </div>
@@ -105,7 +114,12 @@ export default function App() {
   const [showPortPicker, setShowPortPicker] = useState(false);
   const historyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const displayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragRef = useRef<{ startMouseX: number; startMouseY: number; startWinX: number; startWinY: number } | null>(null);
+  const dragRef = useRef<{
+    startMouseX: number;
+    startMouseY: number;
+    startWinX: number;
+    startWinY: number;
+  } | null>(null);
   const [displayedChord, setDisplayedChord] = useState<string>("—");
 
   function handleDragMouseDown(e: React.MouseEvent) {
@@ -114,13 +128,18 @@ export default function App() {
     const startMouseX = e.screenX;
     const startMouseY = e.screenY;
     WindowGetPosition().then((pos) => {
-      dragRef.current = { startMouseX, startMouseY, startWinX: pos.x, startWinY: pos.y };
+      dragRef.current = {
+        startMouseX,
+        startMouseY,
+        startWinX: pos.x,
+        startWinY: pos.y,
+      };
     });
     function onMove(ev: MouseEvent) {
       if (!dragRef.current) return;
       WindowSetPosition(
         dragRef.current.startWinX + ev.screenX - dragRef.current.startMouseX,
-        dragRef.current.startWinY + ev.screenY - dragRef.current.startMouseY
+        dragRef.current.startWinY + ev.screenY - dragRef.current.startMouseY,
       );
     }
     function onUp() {
@@ -133,7 +152,9 @@ export default function App() {
   }
 
   useEffect(() => {
-    EventsOn("midi_data", (notes: number[]) => setActiveNotes(Array.isArray(notes) ? notes : []));
+    EventsOn("midi_data", (notes: number[]) =>
+      setActiveNotes(Array.isArray(notes) ? notes : []),
+    );
     EventsOn("midi_status", (status: string) => {
       setMidiStatus(status);
       // Refresh port list whenever status changes
@@ -194,48 +215,54 @@ export default function App() {
     >
       {/* Frosted glass card */}
       <div
-        style={{
-          width: "100%",
-          height: "100%",
-          background: "rgba(10, 10, 10, 0.88)",
-          backdropFilter: "blur(12px)",
-          WebkitBackdropFilter: "blur(12px)",
-          borderRadius: 16,
-          border: "1px solid rgba(255,255,255,0.08)",
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-          color: "white",
-          userSelect: "none",
-          fontFamily: "'Nunito', sans-serif",
-          position: "relative",
-        } as React.CSSProperties}
+        style={
+          {
+            width: "100%",
+            height: "100%",
+            background: "rgba(10, 10, 10, 0.88)",
+            backdropFilter: "blur(12px)",
+            WebkitBackdropFilter: "blur(12px)",
+            borderRadius: 16,
+            border: "1px solid rgba(255,255,255,0.08)",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            color: "white",
+            userSelect: "none",
+            fontFamily: "'Nunito', sans-serif",
+            position: "relative",
+          } as React.CSSProperties
+        }
       >
         {/* Title bar / drag region */}
         <div
           onMouseDown={handleDragMouseDown}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "10px 16px 8px",
-            borderBottom: "1px solid rgba(255,255,255,0.06)",
-            cursor: "grab",
-            userSelect: "none",
-            WebkitUserSelect: "none",
-          } as React.CSSProperties}
+          style={
+            {
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "10px 16px 8px",
+              borderBottom: "1px solid rgba(255,255,255,0.06)",
+              cursor: "grab",
+              userSelect: "none",
+              WebkitUserSelect: "none",
+            } as React.CSSProperties
+          }
         >
           <span style={{ fontSize: 11, letterSpacing: 3, color: "#555" }}>
             CHORD DETECTOR
           </span>
 
           <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              "--wails-draggable": "no-drag",
-            } as React.CSSProperties}
+            style={
+              {
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                "--wails-draggable": "no-drag",
+              } as React.CSSProperties
+            }
           >
             {/* MIDI port selector button */}
             <button
@@ -260,7 +287,8 @@ export default function App() {
                 whiteSpace: "nowrap",
               }}
             >
-              {connected ? "● " : "○ "}{statusLabel}
+              {connected ? "● " : "○ "}
+              {statusLabel}
             </button>
 
             {/* Close */}
@@ -291,21 +319,30 @@ export default function App() {
         {/* Port picker dropdown */}
         {showPortPicker && (
           <div
-            style={{
-              position: "absolute",
-              top: 40,
-              right: 40,
-              background: "rgba(20,20,20,0.97)",
-              border: "1px solid rgba(255,255,255,0.12)",
-              borderRadius: 8,
-              zIndex: 100,
-              minWidth: 200,
-              overflow: "hidden",
-              boxShadow: "0 8px 32px rgba(0,0,0,0.6)",
-              "--wails-draggable": "no-drag",
-            } as React.CSSProperties}
+            style={
+              {
+                position: "absolute",
+                top: 40,
+                right: 40,
+                background: "rgba(20,20,20,0.97)",
+                border: "1px solid rgba(255,255,255,0.12)",
+                borderRadius: 8,
+                zIndex: 100,
+                minWidth: 200,
+                overflow: "hidden",
+                boxShadow: "0 8px 32px rgba(0,0,0,0.6)",
+                "--wails-draggable": "no-drag",
+              } as React.CSSProperties
+            }
           >
-            <div style={{ padding: "8px 12px 4px", fontSize: 10, color: "#555", letterSpacing: 2 }}>
+            <div
+              style={{
+                padding: "8px 12px 4px",
+                fontSize: 10,
+                color: "#555",
+                letterSpacing: 2,
+              }}
+            >
               SELECT MIDI INPUT
             </div>
             {ports.length === 0 ? (
@@ -361,10 +398,14 @@ export default function App() {
           {/* Chord name */}
           <div
             style={{
-              fontSize: displayedChord !== "—" && displayedChord !== "?" ? 68 : 44,
+              fontSize:
+                displayedChord !== "—" && displayedChord !== "?" ? 68 : 44,
               fontWeight: 700,
               letterSpacing: -1,
-              color: displayedChord !== "—" && displayedChord !== "?" ? "#fff" : "#2a2a2a",
+              color:
+                displayedChord !== "—" && displayedChord !== "?"
+                  ? "#fff"
+                  : "#2a2a2a",
               minHeight: 84,
               display: "flex",
               alignItems: "center",
@@ -386,20 +427,24 @@ export default function App() {
 
           {/* History strip */}
           <div
-            style={{
-              display: "flex",
-              gap: 6,
-              padding: "10px 16px 6px",
-              overflowX: "auto",
-              width: "100%",
-              boxSizing: "border-box",
-              "--wails-draggable": "no-drag",
-              minHeight: 36,
-              alignItems: "center",
-            } as React.CSSProperties}
+            style={
+              {
+                display: "flex",
+                gap: 6,
+                padding: "10px 16px 6px",
+                overflowX: "auto",
+                width: "100%",
+                boxSizing: "border-box",
+                "--wails-draggable": "no-drag",
+                minHeight: 36,
+                alignItems: "center",
+              } as React.CSSProperties
+            }
           >
             {history.length === 0 ? (
-              <span style={{ fontSize: 11, color: "#333" }}>history will appear here</span>
+              <span style={{ fontSize: 11, color: "#333" }}>
+                history will appear here
+              </span>
             ) : (
               history.map((c, i) => (
                 <span
@@ -409,7 +454,9 @@ export default function App() {
                     padding: "3px 8px",
                     borderRadius: 20,
                     background:
-                      i === 0 ? "rgba(68,170,255,0.18)" : "rgba(255,255,255,0.05)",
+                      i === 0
+                        ? "rgba(68,170,255,0.18)"
+                        : "rgba(255,255,255,0.05)",
                     color: i === 0 ? "#4af" : "#555",
                     border: `1px solid ${i === 0 ? "rgba(68,170,255,0.3)" : "rgba(255,255,255,0.06)"}`,
                     whiteSpace: "nowrap",
