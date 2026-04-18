@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,13 +37,17 @@ type ChordEvent struct {
 }
 
 type TranscriptionJob struct {
-	ID        string       `json:"id"`
-	Status    JobStatus    `json:"status"`
-	Progress  int          `json:"progress"`
-	Error     string       `json:"error,omitempty"`
-	Chords    []ChordEvent `json:"chords,omitempty"`
-	CreatedAt time.Time    `json:"createdAt"`
-	cancel    context.CancelFunc
+	ID         string       `json:"id"`
+	Status     JobStatus    `json:"status"`
+	Progress   int          `json:"progress"`
+	Error      string       `json:"error,omitempty"`
+	Chords     []ChordEvent `json:"chords,omitempty"`
+	CreatedAt  time.Time    `json:"createdAt"`
+	Title      string       `json:"title,omitempty"`
+	Source     string       `json:"source,omitempty"`
+	SourceType string       `json:"sourceType,omitempty"`
+	Duration   float64      `json:"duration,omitempty"`
+	cancel     context.CancelFunc
 }
 
 type TranscriptionManager struct {
@@ -51,6 +56,7 @@ type TranscriptionManager struct {
 	jobs            map[string]*TranscriptionJob
 	pythonProc      *os.Process
 	tempDir         string
+	libraryDir      string
 	audioServerPort int
 	serviceReady    bool
 }
@@ -61,8 +67,9 @@ func NewTranscriptionManager() *TranscriptionManager {
 	}
 }
 
-func (tm *TranscriptionManager) Start(ctx context.Context) error {
+func (tm *TranscriptionManager) Start(ctx context.Context, libraryDir string) error {
 	tm.ctx = ctx
+	tm.libraryDir = libraryDir
 
 	dir := filepath.Join(os.TempDir(), "chord-detector-transcription")
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -90,16 +97,29 @@ func (tm *TranscriptionManager) Start(ctx context.Context) error {
 }
 
 func (tm *TranscriptionManager) startAudioServer() error {
+	corsServe := func(dir string) http.HandlerFunc {
+		fs := http.FileServer(http.Dir(dir))
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			fs.ServeHTTP(w, r)
+		}
+	}
+
 	mux := http.NewServeMux()
-	mux.Handle("/audio/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/audio/", http.StripPrefix("/audio/", corsServe(tm.tempDir)))
+	// Library audio served separately so URLs are stable across sessions
+	mux.HandleFunc("/library/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		http.StripPrefix("/audio/", http.FileServer(http.Dir(tm.tempDir))).ServeHTTP(w, r)
-	}))
+		http.StripPrefix("/library/", http.FileServer(http.Dir(tm.libraryDir))).ServeHTTP(w, r)
+	})
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -111,7 +131,6 @@ func (tm *TranscriptionManager) startAudioServer() error {
 }
 
 func (tm *TranscriptionManager) startPythonService() {
-	// Prefer the project venv Python (has all deps installed)
 	python3, err := findBinaryOrdered(
 		"python/.venv/bin/python3",
 		"/opt/homebrew/bin/python3",
@@ -142,7 +161,6 @@ func (tm *TranscriptionManager) startPythonService() {
 	tm.pythonProc = cmd.Process
 	tm.mu.Unlock()
 
-	// Poll /health until ready (up to 30s)
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		resp, err := http.Get("http://127.0.0.1:8765/health")
@@ -163,21 +181,18 @@ func (tm *TranscriptionManager) startPythonService() {
 }
 
 func (tm *TranscriptionManager) findPythonScript() string {
-	// dev: relative to working dir
 	if _, err := os.Stat("python/service.py"); err == nil {
 		abs, _ := filepath.Abs("python/service.py")
 		return abs
 	}
-	// bundled: relative to executable
 	if exe, err := os.Executable(); err == nil {
-		candidate := filepath.Join(filepath.Dir(exe), "python", "service.py")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate
-		}
-		// macOS .app bundle
-		candidate = filepath.Join(filepath.Dir(exe), "..", "Resources", "python", "service.py")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate
+		for _, rel := range []string{
+			filepath.Join(filepath.Dir(exe), "python", "service.py"),
+			filepath.Join(filepath.Dir(exe), "..", "Resources", "python", "service.py"),
+		} {
+			if _, err := os.Stat(rel); err == nil {
+				return rel
+			}
 		}
 	}
 	return ""
@@ -195,7 +210,6 @@ func findBinary(name string, fallbacks ...string) (string, error) {
 	return "", fmt.Errorf("%s not found", name)
 }
 
-// findBinaryOrdered checks each path in order and returns the first that exists.
 func findBinaryOrdered(paths ...string) (string, error) {
 	for _, p := range paths {
 		if _, err := os.Stat(p); err == nil {
@@ -208,20 +222,23 @@ func findBinaryOrdered(paths ...string) (string, error) {
 	return "", fmt.Errorf("none of %v found", paths)
 }
 
-// StartTranscription creates a job and begins the pipeline.
-// sourceType: "file" or "youtube". source: file path or YouTube URL.
 func (tm *TranscriptionManager) StartTranscription(sourceType, source string) (string, error) {
 	if source == "" {
 		return "", fmt.Errorf("source cannot be empty")
 	}
 
+	title := titleFromSource(sourceType, source)
+
 	jobCtx, cancel := context.WithCancel(tm.ctx)
 	job := &TranscriptionJob{
-		ID:        uuid.New().String(),
-		Status:    JobPending,
-		Progress:  0,
-		CreatedAt: time.Now(),
-		cancel:    cancel,
+		ID:         uuid.New().String(),
+		Status:     JobPending,
+		Progress:   0,
+		CreatedAt:  time.Now(),
+		Title:      title,
+		Source:     source,
+		SourceType: sourceType,
+		cancel:     cancel,
 	}
 
 	tm.mu.Lock()
@@ -232,7 +249,18 @@ func (tm *TranscriptionManager) StartTranscription(sourceType, source string) (s
 	return job.ID, nil
 }
 
-// GetTranscriptionStatus returns a copy of the job (safe to marshal to JSON).
+func titleFromSource(sourceType, source string) string {
+	if sourceType == "file" {
+		base := filepath.Base(source)
+		return strings.TrimSuffix(base, filepath.Ext(base))
+	}
+	// YouTube: strip query params for display
+	if idx := strings.Index(source, "?"); idx > 0 {
+		return source[:idx]
+	}
+	return source
+}
+
 func (tm *TranscriptionManager) GetTranscriptionStatus(jobID string) (*TranscriptionJob, error) {
 	tm.mu.RLock()
 	job, ok := tm.jobs[jobID]
@@ -240,21 +268,35 @@ func (tm *TranscriptionManager) GetTranscriptionStatus(jobID string) (*Transcrip
 	if !ok {
 		return nil, fmt.Errorf("job %s not found", jobID)
 	}
-	// Return a shallow copy without the cancel func (not JSON-serializable).
 	tm.mu.RLock()
-	copy := &TranscriptionJob{
-		ID:        job.ID,
-		Status:    job.Status,
-		Progress:  job.Progress,
-		Error:     job.Error,
-		Chords:    job.Chords,
-		CreatedAt: job.CreatedAt,
-	}
-	tm.mu.RUnlock()
-	return copy, nil
+	defer tm.mu.RUnlock()
+	return &TranscriptionJob{
+		ID:         job.ID,
+		Status:     job.Status,
+		Progress:   job.Progress,
+		Error:      job.Error,
+		Chords:     job.Chords,
+		CreatedAt:  job.CreatedAt,
+		Title:      job.Title,
+		Source:     job.Source,
+		SourceType: job.SourceType,
+		Duration:   job.Duration,
+	}, nil
 }
 
-// CancelTranscription cancels a running job.
+// GetJob returns the raw job (internal use for saving).
+func (tm *TranscriptionManager) GetJob(jobID string) (*TranscriptionJob, bool) {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+	job, ok := tm.jobs[jobID]
+	return job, ok
+}
+
+// WavPath returns the temp WAV path for a job.
+func (tm *TranscriptionManager) WavPath(jobID string) string {
+	return filepath.Join(tm.tempDir, jobID+".wav")
+}
+
 func (tm *TranscriptionManager) CancelTranscription(jobID string) error {
 	tm.mu.RLock()
 	job, ok := tm.jobs[jobID]
@@ -268,12 +310,10 @@ func (tm *TranscriptionManager) CancelTranscription(jobID string) error {
 	return nil
 }
 
-// GetAudioServerPort returns the port of the local audio file HTTP server.
 func (tm *TranscriptionManager) GetAudioServerPort() int {
 	return tm.audioServerPort
 }
 
-// IsPythonServiceReady reports whether the Python sidecar is up.
 func (tm *TranscriptionManager) IsPythonServiceReady() bool {
 	tm.mu.RLock()
 	defer tm.mu.RUnlock()
@@ -299,9 +339,8 @@ func (tm *TranscriptionManager) failJob(job *TranscriptionJob, errMsg string) {
 func (tm *TranscriptionManager) processJob(ctx context.Context, job *TranscriptionJob, sourceType, source string) {
 	inputPath := source
 
-	// Step 1: Download if YouTube
 	if sourceType == "youtube" {
-		tm.updateJob(job, JobDownloading, 10)
+		tm.updateJob(job, JobDownloading, 5)
 
 		ytdlp, err := findBinary("yt-dlp",
 			"/opt/homebrew/bin/yt-dlp",
@@ -311,6 +350,17 @@ func (tm *TranscriptionManager) processJob(ctx context.Context, job *Transcripti
 			tm.failJob(job, "yt-dlp not installed. Run: brew install yt-dlp")
 			return
 		}
+
+		// Fetch video title (best-effort)
+		if titleOut, err := exec.CommandContext(ctx, ytdlp, "--get-title", "--no-playlist", source).Output(); err == nil {
+			if t := strings.TrimSpace(string(titleOut)); t != "" {
+				tm.mu.Lock()
+				job.Title = t
+				tm.mu.Unlock()
+			}
+		}
+
+		tm.updateJob(job, JobDownloading, 10)
 
 		ffmpegPath, _ := findBinary("ffmpeg",
 			"/opt/homebrew/bin/ffmpeg",
@@ -327,13 +377,13 @@ func (tm *TranscriptionManager) processJob(ctx context.Context, job *Transcripti
 			args = append(args, "--ffmpeg-location", ffmpegPath)
 		}
 		args = append(args, source)
+
 		cmd := exec.CommandContext(ctx, ytdlp, args...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			tm.failJob(job, "Download failed: "+string(out))
 			return
 		}
 
-		// Find the downloaded file
 		downloaded, err := filepath.Glob(filepath.Join(tm.tempDir, job.ID+".*"))
 		if err != nil || len(downloaded) == 0 {
 			tm.failJob(job, "Downloaded file not found")
@@ -342,7 +392,6 @@ func (tm *TranscriptionManager) processJob(ctx context.Context, job *Transcripti
 		inputPath = downloaded[0]
 	}
 
-	// Step 2: Convert to WAV via ffmpeg
 	tm.updateJob(job, JobConverting, 30)
 
 	ffmpeg, err := findBinary("ffmpeg",
@@ -365,7 +414,6 @@ func (tm *TranscriptionManager) processJob(ctx context.Context, job *Transcripti
 		return
 	}
 
-	// Step 3: Analyze with Python service
 	tm.updateJob(job, JobAnalyzing, 60)
 
 	chords, err := tm.callPythonService(ctx, wavPath)
@@ -374,11 +422,17 @@ func (tm *TranscriptionManager) processJob(ctx context.Context, job *Transcripti
 		return
 	}
 
-	// Done
+	var duration float64
+	if len(chords) > 0 {
+		last := chords[len(chords)-1]
+		duration = last.Timestamp + last.Duration
+	}
+
 	tm.mu.Lock()
 	job.Status = JobDone
 	job.Progress = 100
 	job.Chords = chords
+	job.Duration = duration
 	tm.mu.Unlock()
 	runtime.EventsEmit(tm.ctx, "transcription_update", job.ID)
 }
@@ -399,7 +453,6 @@ func (tm *TranscriptionManager) callPythonService(ctx context.Context, wavPath s
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	// Long timeout: analysis of a 5-min file can take ~30s
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Do(req)
 	if err != nil {

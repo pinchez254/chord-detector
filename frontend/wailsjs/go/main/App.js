@@ -6,6 +6,10 @@ export function CancelTranscription(arg1) {
   return window['go']['main']['App']['CancelTranscription'](arg1);
 }
 
+export function DeleteSong(arg1) {
+  return window['go']['main']['App']['DeleteSong'](arg1);
+}
+
 export function GetAudioServerPort() {
   return window['go']['main']['App']['GetAudioServerPort']();
 }
@@ -14,8 +18,20 @@ export function GetCurrentPortIndex() {
   return window['go']['main']['App']['GetCurrentPortIndex']();
 }
 
+export function GetLastSongID() {
+  return window['go']['main']['App']['GetLastSongID']();
+}
+
+export function GetLibrary() {
+  return window['go']['main']['App']['GetLibrary']();
+}
+
 export function GetMidiPorts() {
   return window['go']['main']['App']['GetMidiPorts']();
+}
+
+export function GetSong(arg1) {
+  return window['go']['main']['App']['GetSong'](arg1);
 }
 
 export function GetTranscriptionStatus(arg1) {
@@ -30,8 +46,16 @@ export function PickAudioFile() {
   return window['go']['main']['App']['PickAudioFile']();
 }
 
+export function SaveTranscription(arg1) {
+  return window['go']['main']['App']['SaveTranscription'](arg1);
+}
+
 export function SelectPort(arg1) {
   return window['go']['main']['App']['SelectPort'](arg1);
+}
+
+export function SetLastSongID(arg1) {
+  return window['go']['main']['App']['SetLastSongID'](arg1);
 }
 
 export function StartTranscription(arg1, arg2) {

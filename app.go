@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +27,7 @@ type App struct {
 	listenerCancel   context.CancelFunc
 	currentPortIndex int
 	transcription    *TranscriptionManager
+	library          *LibraryManager
 }
 
 type AppConfig struct {
@@ -70,12 +72,14 @@ func saveConfig(cfg AppConfig) {
 }
 
 func NewApp() *App {
+	lib, _ := NewLibraryManager()
 	return &App{
 		activeNotes:      make(map[uint8]bool),
 		sustainedNotes:   make(map[uint8]bool),
 		midiStatus:       "Searching...",
 		currentPortIndex: -1,
 		transcription:    NewTranscriptionManager(),
+		library:          lib,
 	}
 }
 
@@ -86,7 +90,11 @@ func (a *App) startup(ctx context.Context) {
 		midi.CloseDriver()
 	}()
 	go a.autoConnect()
-	_ = a.transcription.Start(ctx)
+	libDir := ""
+	if a.library != nil {
+		libDir = a.library.Dir()
+	}
+	_ = a.transcription.Start(ctx, libDir)
 }
 
 // --- Transcription methods (delegated to TranscriptionManager) ---
@@ -119,6 +127,69 @@ func (a *App) GetAudioServerPort() int {
 
 func (a *App) IsPythonServiceReady() bool {
 	return a.transcription.IsPythonServiceReady()
+}
+
+// --- Library methods ---
+
+func (a *App) SaveTranscription(jobID string) (*SavedSong, error) {
+	if a.library == nil {
+		return nil, fmt.Errorf("library not available")
+	}
+	job, ok := a.transcription.GetJob(jobID)
+	if !ok {
+		return nil, fmt.Errorf("job not found")
+	}
+	if job.Status != JobDone {
+		return nil, fmt.Errorf("job is not complete")
+	}
+	wavPath := a.transcription.WavPath(jobID)
+	song, err := a.library.SaveSong(job.Title, job.Source, job.SourceType, job.Chords, job.Duration, wavPath)
+	if err != nil {
+		return nil, err
+	}
+	a.library.SetLastSongID(song.ID)
+	return song, nil
+}
+
+func (a *App) GetLibrary() ([]*SavedSong, error) {
+	if a.library == nil {
+		return nil, nil
+	}
+	return a.library.GetLibrary()
+}
+
+func (a *App) GetSong(id string) (*SavedSong, error) {
+	if a.library == nil {
+		return nil, fmt.Errorf("library not available")
+	}
+	return a.library.GetSong(id)
+}
+
+func (a *App) DeleteSong(id string) error {
+	if a.library == nil {
+		return nil
+	}
+	lastID := a.library.GetLastSongID()
+	if err := a.library.DeleteSong(id); err != nil {
+		return err
+	}
+	if lastID == id {
+		a.library.SetLastSongID("")
+	}
+	return nil
+}
+
+func (a *App) GetLastSongID() string {
+	if a.library == nil {
+		return ""
+	}
+	return a.library.GetLastSongID()
+}
+
+func (a *App) SetLastSongID(id string) {
+	if a.library != nil {
+		a.library.SetLastSongID(id)
+	}
 }
 
 func (a *App) domReady(ctx context.Context) {

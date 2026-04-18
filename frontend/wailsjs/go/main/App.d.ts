@@ -4,11 +4,19 @@ import {main} from '../models';
 
 export function CancelTranscription(arg1:string):Promise<void>;
 
+export function DeleteSong(arg1:string):Promise<void>;
+
 export function GetAudioServerPort():Promise<number>;
 
 export function GetCurrentPortIndex():Promise<number>;
 
+export function GetLastSongID():Promise<string>;
+
+export function GetLibrary():Promise<Array<main.SavedSong>>;
+
 export function GetMidiPorts():Promise<Array<string>>;
+
+export function GetSong(arg1:string):Promise<main.SavedSong>;
 
 export function GetTranscriptionStatus(arg1:string):Promise<main.TranscriptionJob>;
 
@@ -16,6 +24,10 @@ export function IsPythonServiceReady():Promise<boolean>;
 
 export function PickAudioFile():Promise<string>;
 
+export function SaveTranscription(arg1:string):Promise<main.SavedSong>;
+
 export function SelectPort(arg1:number):Promise<void>;
+
+export function SetLastSongID(arg1:string):Promise<void>;
 
 export function StartTranscription(arg1:string,arg2:string):Promise<string>;

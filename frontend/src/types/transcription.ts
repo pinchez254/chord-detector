@@ -19,4 +19,18 @@ export interface TranscriptionJob {
   error?: string;
   chords?: ChordEvent[];
   createdAt: string;
+  title?: string;
+  source?: string;
+  sourceType?: string;
+  duration?: number;
+}
+
+export interface SavedSong {
+  id: string;
+  title: string;
+  source: string;
+  sourceType: string;
+  chords: ChordEvent[];
+  duration: number;
+  savedAt: string;
 }

@@ -16,6 +16,7 @@ const CHORD_HOLD_MS = 200;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<"midi" | "transcription">("midi");
+  const [activeSongId, setActiveSongId] = useState<string>("");
   const [activeNotes, setActiveNotes] = useState<number[]>([]);
   const [midiStatus, setMidiStatus] = useState<string>("Searching...");
   const [history, setHistory] = useState<string[]>([]);
@@ -311,7 +312,10 @@ export default function App() {
             history={history}
           />
         ) : (
-          <TranscriptionTab />
+          <TranscriptionTab
+            activeSongId={activeSongId}
+            onSongSaved={setActiveSongId}
+          />
         )}
       </div>
     </div>
