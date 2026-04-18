@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,20 +17,65 @@ import (
 )
 
 type App struct {
-	ctx            context.Context
-	mu             sync.Mutex
-	activeNotes    map[uint8]bool
-	sustainedNotes map[uint8]bool
-	pedalDown      bool
-	midiStatus     string
-	listenerCancel context.CancelFunc
+	ctx              context.Context
+	mu               sync.Mutex
+	activeNotes      map[uint8]bool
+	sustainedNotes   map[uint8]bool
+	pedalDown        bool
+	midiStatus       string
+	listenerCancel   context.CancelFunc
+	currentPortIndex int
+	transcription    *TranscriptionManager
+}
+
+type AppConfig struct {
+	PreferredPortName string `json:"preferred_port_name"`
+}
+
+func configFilePath() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, "chord-detector")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.json"), nil
+}
+
+func loadConfig() AppConfig {
+	path, err := configFilePath()
+	if err != nil {
+		return AppConfig{}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return AppConfig{}
+	}
+	var cfg AppConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return AppConfig{}
+	}
+	return cfg
+}
+
+func saveConfig(cfg AppConfig) {
+	path, err := configFilePath()
+	if err != nil {
+		return
+	}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	_ = os.WriteFile(path, data, 0644)
 }
 
 func NewApp() *App {
 	return &App{
-		activeNotes:    make(map[uint8]bool),
-		sustainedNotes: make(map[uint8]bool),
-		midiStatus:     "Searching...",
+		activeNotes:      make(map[uint8]bool),
+		sustainedNotes:   make(map[uint8]bool),
+		midiStatus:       "Searching...",
+		currentPortIndex: -1,
+		transcription:    NewTranscriptionManager(),
 	}
 }
 
@@ -38,6 +86,39 @@ func (a *App) startup(ctx context.Context) {
 		midi.CloseDriver()
 	}()
 	go a.autoConnect()
+	_ = a.transcription.Start(ctx)
+}
+
+// --- Transcription methods (delegated to TranscriptionManager) ---
+
+func (a *App) StartTranscription(sourceType, source string) (string, error) {
+	return a.transcription.StartTranscription(sourceType, source)
+}
+
+func (a *App) GetTranscriptionStatus(jobID string) (*TranscriptionJob, error) {
+	return a.transcription.GetTranscriptionStatus(jobID)
+}
+
+func (a *App) CancelTranscription(jobID string) error {
+	return a.transcription.CancelTranscription(jobID)
+}
+
+func (a *App) PickAudioFile() (string, error) {
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select Audio File",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Audio Files", Pattern: "*.mp3;*.wav;*.flac;*.m4a;*.ogg;*.aac"},
+		},
+	})
+	return path, err
+}
+
+func (a *App) GetAudioServerPort() int {
+	return a.transcription.GetAudioServerPort()
+}
+
+func (a *App) IsPythonServiceReady() bool {
+	return a.transcription.IsPythonServiceReady()
 }
 
 func (a *App) domReady(ctx context.Context) {
@@ -57,6 +138,12 @@ func (a *App) SelectPort(index int) {
 	go a.startListenerForPort(index)
 }
 
+func (a *App) GetCurrentPortIndex() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.currentPortIndex
+}
+
 func detectKeyCount(portName string) int {
 	re := regexp.MustCompile(`(88|76|61|49|37|25)`)
 	matches := re.FindStringSubmatch(portName)
@@ -68,15 +155,29 @@ func detectKeyCount(portName string) int {
 }
 
 func (a *App) autoConnect() {
+	cfg := loadConfig()
 	for attempt := 1; attempt <= 5; attempt++ {
 		ins := midi.GetInPorts()
 		if len(ins) > 0 {
-			preferred := 0
-			for i, p := range ins {
-				if !strings.Contains(strings.ToLower(p.String()), "iac") {
-					preferred = i
-					break
+			preferred := -1
+			if cfg.PreferredPortName != "" {
+				for i, p := range ins {
+					if p.String() == cfg.PreferredPortName {
+						preferred = i
+						break
+					}
 				}
+			}
+			if preferred == -1 {
+				for i, p := range ins {
+					if !strings.Contains(strings.ToLower(p.String()), "iac") {
+						preferred = i
+						break
+					}
+				}
+			}
+			if preferred == -1 {
+				preferred = 0
 			}
 			a.startListenerForPort(preferred)
 			return
@@ -102,11 +203,18 @@ func (a *App) startListenerForPort(index int) {
 
 	ins := midi.GetInPorts()
 	if index < 0 || index >= len(ins) {
+		a.mu.Lock()
+		a.currentPortIndex = -1
+		a.mu.Unlock()
 		a.setStatus("Disconnected")
 		return
 	}
 
 	in := ins[index]
+	saveConfig(AppConfig{PreferredPortName: in.String()})
+	a.mu.Lock()
+	a.currentPortIndex = index
+	a.mu.Unlock()
 	a.setStatus("Connected: " + in.String())
 	runtime.EventsEmit(a.ctx, "midi_keys", detectKeyCount(in.String()))
 

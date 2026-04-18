@@ -1,111 +1,21 @@
 import { useState, useEffect, useRef } from "react";
-import { Chord, Note } from "tonal";
 import {
   EventsOn,
   Quit,
   WindowGetPosition,
   WindowSetPosition,
+  WindowSetSize,
 } from "../wailsjs/runtime/runtime";
-import { GetMidiPorts, SelectPort } from "../wailsjs/go/main/App";
+import { GetMidiPorts, SelectPort, GetCurrentPortIndex } from "../wailsjs/go/main/App";
+import { TabBar } from "./components/TabBar";
+import { MidiTab, detectChord } from "./components/MidiTab";
+import { TranscriptionTab } from "./components/TranscriptionTab";
 
-// Two octaves: C3 (MIDI 48) through B4 (MIDI 71)
-const PIANO_START = 48;
-const PIANO_END = 71;
 const HISTORY_MAX = 8;
 const CHORD_HOLD_MS = 200;
 
-const BLACK_KEY_OFFSETS = new Set([1, 3, 6, 8, 10]);
-
-function isBlackKey(midi: number): boolean {
-  return BLACK_KEY_OFFSETS.has(midi % 12);
-}
-
-function PianoKey({ midi, pressed }: { midi: number; pressed: boolean }) {
-  const black = isBlackKey(midi);
-  return (
-    <div
-      style={{
-        position: black ? "absolute" : "relative",
-        width: black ? 22 : 34,
-        height: black ? 64 : 110,
-        backgroundColor: pressed ? "#4af" : black ? "#1a1a1a" : "#e8e8e8",
-        border: `1px solid ${black ? "#444" : "#999"}`,
-        borderRadius: "0 0 5px 5px",
-        zIndex: black ? 2 : 1,
-        cursor: "default",
-        boxShadow: pressed
-          ? "0 0 10px #4af"
-          : black
-            ? "none"
-            : "inset 0 -3px 5px rgba(0,0,0,0.1)",
-        transition: "background-color 0.05s, box-shadow 0.05s",
-        marginLeft: black ? -11 : 0,
-        marginRight: black ? -11 : 0,
-      }}
-    />
-  );
-}
-
-function Piano({ activeNotes }: { activeNotes: number[] }) {
-  const pressed = new Set(activeNotes);
-  const keys: JSX.Element[] = [];
-
-  for (let midi = PIANO_START; midi <= PIANO_END; midi++) {
-    if (!isBlackKey(midi)) {
-      const nextMidi = midi + 1;
-      const hasBlackRight = nextMidi <= PIANO_END && isBlackKey(nextMidi);
-      keys.push(
-        <div
-          key={midi}
-          style={{ position: "relative", display: "flex", flexShrink: 0 }}
-        >
-          <PianoKey midi={midi} pressed={pressed.has(midi)} />
-          {hasBlackRight && (
-            <div
-              style={{ position: "absolute", left: 34 - 11, top: 0, zIndex: 2 }}
-            >
-              <PianoKey midi={nextMidi} pressed={pressed.has(nextMidi)} />
-            </div>
-          )}
-        </div>,
-      );
-    }
-  }
-
-  return (
-    <div
-      style={
-        {
-          display: "flex",
-          justifyContent: "center",
-          padding: "0 16px",
-          marginTop: 16,
-          overflowX: "auto",
-          "--wails-draggable": "no-drag",
-        } as React.CSSProperties
-      }
-    >
-      <div style={{ display: "flex", position: "relative" }}>{keys}</div>
-    </div>
-  );
-}
-
-function detectChord(midiNotes: number[]): string {
-  if (!Array.isArray(midiNotes) || midiNotes.length < 2) return "—";
-  const sorted = [...midiNotes].sort((a, b) => a - b);
-  const pitchClasses = sorted.map((n) => Note.pitchClass(Note.fromMidi(n)));
-  const results = Chord.detect(pitchClasses);
-  if (results.length === 0) return "?";
-  const chordName = results[0];
-  const bassNote = Note.pitchClass(Note.fromMidi(sorted[0]));
-  const chordRoot = Chord.get(chordName).root ?? "";
-  if (chordRoot && bassNote !== chordRoot) {
-    return `${chordName}/${bassNote}`;
-  }
-  return chordName;
-}
-
 export default function App() {
+  const [activeTab, setActiveTab] = useState<"midi" | "transcription">("midi");
   const [activeNotes, setActiveNotes] = useState<number[]>([]);
   const [midiStatus, setMidiStatus] = useState<string>("Searching...");
   const [history, setHistory] = useState<string[]>([]);
@@ -121,6 +31,11 @@ export default function App() {
     startWinY: number;
   } | null>(null);
   const [displayedChord, setDisplayedChord] = useState<string>("—");
+
+  function handleTabChange(tab: "midi" | "transcription") {
+    setActiveTab(tab);
+    WindowSetSize(900, tab === "transcription" ? 680 : 420);
+  }
 
   function handleDragMouseDown(e: React.MouseEvent) {
     if (e.button !== 0) return;
@@ -157,8 +72,10 @@ export default function App() {
     );
     EventsOn("midi_status", (status: string) => {
       setMidiStatus(status);
-      // Refresh port list whenever status changes
-      GetMidiPorts().then((p) => setPorts(p ?? []));
+      GetMidiPorts().then((p) => {
+        setPorts(p ?? []);
+        GetCurrentPortIndex().then((idx) => setSelectedPort(idx));
+      });
     });
   }, []);
 
@@ -197,7 +114,6 @@ export default function App() {
     SelectPort(index);
   }
 
-  // Strip "Connected: " prefix for compact display
   const statusLabel = midiStatus.replace(/^Connected: /, "");
 
   return (
@@ -264,6 +180,9 @@ export default function App() {
               } as React.CSSProperties
             }
           >
+            {/* Tab switcher */}
+            <TabBar activeTab={activeTab} onTabChange={handleTabChange} />
+
             {/* MIDI port selector button */}
             <button
               onClick={() => {
@@ -384,91 +303,16 @@ export default function App() {
           </div>
         )}
 
-        {/* Main content */}
-        <div
-          style={{
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "8px 0 0",
-          }}
-        >
-          {/* Chord name */}
-          <div
-            style={{
-              fontSize:
-                displayedChord !== "—" && displayedChord !== "?" ? 68 : 44,
-              fontWeight: 700,
-              letterSpacing: -1,
-              color:
-                displayedChord !== "—" && displayedChord !== "?"
-                  ? "#fff"
-                  : "#2a2a2a",
-              minHeight: 84,
-              display: "flex",
-              alignItems: "center",
-              transition: "font-size 0.1s, color 0.1s",
-              textAlign: "center",
-              padding: "0 16px",
-            }}
-          >
-            {displayedChord}
-          </div>
-
-          <div style={{ fontSize: 12, color: "#444", marginTop: 2 }}>
-            {activeNotes.length > 0
-              ? `${activeNotes.length} note${activeNotes.length > 1 ? "s" : ""} held`
-              : "play a chord"}
-          </div>
-
-          <Piano activeNotes={activeNotes} />
-
-          {/* History strip */}
-          <div
-            style={
-              {
-                display: "flex",
-                gap: 6,
-                padding: "10px 16px 6px",
-                overflowX: "auto",
-                width: "100%",
-                boxSizing: "border-box",
-                "--wails-draggable": "no-drag",
-                minHeight: 36,
-                alignItems: "center",
-              } as React.CSSProperties
-            }
-          >
-            {history.length === 0 ? (
-              <span style={{ fontSize: 11, color: "#333" }}>
-                history will appear here
-              </span>
-            ) : (
-              history.map((c, i) => (
-                <span
-                  key={i}
-                  style={{
-                    fontSize: 11,
-                    padding: "3px 8px",
-                    borderRadius: 20,
-                    background:
-                      i === 0
-                        ? "rgba(68,170,255,0.18)"
-                        : "rgba(255,255,255,0.05)",
-                    color: i === 0 ? "#4af" : "#555",
-                    border: `1px solid ${i === 0 ? "rgba(68,170,255,0.3)" : "rgba(255,255,255,0.06)"}`,
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
-                >
-                  {c}
-                </span>
-              ))
-            )}
-          </div>
-        </div>
+        {/* Tab content */}
+        {activeTab === "midi" ? (
+          <MidiTab
+            activeNotes={activeNotes}
+            displayedChord={displayedChord}
+            history={history}
+          />
+        ) : (
+          <TranscriptionTab />
+        )}
       </div>
     </div>
   );

@@ -17,7 +17,7 @@ func main() {
 
 	err := wails.Run(&options.App{
 		Title:            "chord-detector",
-		Width:            480,
+		Width:            900,
 		Height:           420,
 		Frameless:        true,
 		AlwaysOnTop:      true,
